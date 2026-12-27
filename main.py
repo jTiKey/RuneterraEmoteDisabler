@@ -10,6 +10,7 @@ import pyautogui
 import pywinauto
 import requests
 import win32api
+import win32con
 import win32event
 import win32gui
 import win32ui
@@ -106,6 +107,15 @@ def find_emote_button(screenshot):
     return None, None
 
 
+def raise_window(hwnd):
+    """Put the window above the others without focusing it, which Windows often denies to background apps."""
+    if win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOPMOST:
+        return
+    flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+    win32gui.SetWindowPos(hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+    win32gui.SetWindowPos(hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+
+
 class Main:
     def __init__(self, port=21337):
         self.url = f"http://127.0.0.1:{port}/positional-rectangles"
@@ -128,12 +138,12 @@ class Main:
         """Mute the opponent unless already muted. Return True only if the icon shows it worked."""
         try:
             app = pywinauto.Application().connect(path='LoR.exe')
-            window = app.UnityWndClass.wrapper_object()
-            if win32gui.IsIconic(window.handle):
-                window.set_focus()  # a minimized window has nothing to read
+            hwnd = app.UnityWndClass.wrapper_object().handle
+            if win32gui.IsIconic(hwnd):
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)  # a minimized window has nothing to read
 
             # the button is a toggle, so clicking it blindly could turn emotes back on
-            emote_state, position = find_emote_button(take_screenshot(window.handle))
+            emote_state, position = find_emote_button(take_screenshot(hwnd))
             if emote_state == MUTED:
                 logging.info('emote already disabled')
                 return True
@@ -141,9 +151,9 @@ class Main:
                 logging.info('emote button is not visible yet')
                 return False
 
-            self.click_button(window, position)
+            self.click_button(hwnd, position)
             sleep(CLICK_EFFECT_DELAY)
-            if find_emote_button(take_screenshot(window.handle))[0] == MUTED:
+            if find_emote_button(take_screenshot(hwnd))[0] == MUTED:
                 logging.info('emote disabled')
                 return True
             logging.warning('clicked, but the emote is not disabled')
@@ -152,11 +162,17 @@ class Main:
             logging.warning(f'could not disable emote: {type(e).__name__}: {str(e).strip()}')
         return False
 
-    def click_button(self, window, position):
+    def click_button(self, hwnd, position):
         # a real click is required: the game ignores click messages posted to its window
+        target = win32gui.ClientToScreen(hwnd, position)
+        raise_window(hwnd)
+        if win32gui.GetAncestor(win32gui.WindowFromPoint(target), win32con.GA_ROOT) != hwnd:
+            raise RuntimeError('another window covers the emote button')
         old_position = pyautogui.position()
-        window.click_input(coords=win32gui.ClientToScreen(window.handle, position), absolute=True)
-        pywinauto.mouse.move(coords=old_position)
+        try:
+            pywinauto.mouse.click(coords=target)
+        finally:
+            pywinauto.mouse.move(coords=old_position)
 
     def step(self):
         """Poll the game once, act if needed and return the delay before the next poll."""
