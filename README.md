@@ -4,9 +4,21 @@ Automatically mutes your opponent's emotes at the start of every Legends of Rune
 
 The game does not seem to have a setting that mutes emotes for good, only a button that has to be clicked in each match. This app clicks it for you.
 
+**[Download EmoteDisabler.exe](https://github.com/jTiKey/RuneterraEmoteDisabler/releases/download/1.0/EmoteDisabler.exe)** (version 1.0, Windows, no installation needed)
+
+![The app window showing that the opponent is muted](screenshot.png)
+
+## Before you start
+
+> **Important:** the app needs the game's local API, which is on by default. If it was turned off, the app cannot tell when a match starts.
+
+To check it in the game, open **Options > Third party tools**, make sure **Enable third party endpoints** is on and that the port is **21337**. The app does not support other ports.
+
+If the game has been open for 30 seconds and its API still does not respond, the app shows "The game API is off".
+
 ## Usage
 
-Open `EmoteDisabler.exe` and leave it running, minimized if you like. You can start it before or after the game, or in the middle of a match.
+[Download](https://github.com/jTiKey/RuneterraEmoteDisabler/releases/download/1.0/EmoteDisabler.exe) and open `EmoteDisabler.exe`, then leave it running, minimized if you like. You can start it before or after the game, or in the middle of a match.
 
 - The opponent is muted 10 to 15 seconds after a match starts.
 - **Pause** stops the app from clicking until you press **Resume**.
@@ -50,13 +62,14 @@ The result is `output\EmoteDisabler.exe`.
 
 ## Troubleshooting
 
-The app shows its recent activity in the window and keeps a log:
+The window shows the last few events. The log has the details; press **Open log file** in the window or find it here:
 
 - `.exe` and `ui.py`: `%LOCALAPPDATA%\RuneterraEmoteDisabler\log.txt`
 - `main.py`: `log.txt` in the current folder
 
-| Message | Meaning |
+| Log message | Meaning |
 |---|---|
+| `game state: API is off` | The game is running, but its API does not respond on port 21337. See [Before you start](#before-you-start). |
 | `emote disabled` | The opponent was muted, and the icon confirms it. |
 | `emote already disabled` | The opponent was muted before, so nothing was clicked. |
 | `emote button is not visible yet` | The icon was not recognized. It is normal for a moment, but if it keeps repeating, the game's layout may have changed. |
@@ -71,7 +84,7 @@ If the layout changes after a game update, adjust `BUTTON_POSITION` and the valu
 |---|---|
 | `main.py` | Finds and clicks the button; console version |
 | `ui.py` | The app window |
-| `build.bat` | Builds the `.exe` |
+| `build.bat`, `EmoteDisabler.spec` | Build the `.exe` |
 | `icon.ico` | App icon |
 
 This is an unofficial tool, not affiliated with or endorsed by Riot Games.

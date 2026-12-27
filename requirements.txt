@@ -1,3 +1,4 @@
 pywinauto==0.6.8
-requests==2.28.2
 pyautogui==0.9.53
+customtkinter==6.0.0
+pillow==13.0.0

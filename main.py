@@ -1,15 +1,17 @@
 import ctypes
+import json
 import logging
 import math
 import sys
+from http.client import HTTPConnection, HTTPException
 from logging.handlers import RotatingFileHandler
 from statistics import median
-from time import sleep
+from time import monotonic, sleep
 
 import pyautogui
 import pywinauto
-import requests
 import win32api
+import win32con
 import win32event
 import win32gui
 import win32ui
@@ -17,12 +19,14 @@ import winerror
 
 IN_PROGRESS = 'InProgress'
 OFF = 'off'          # the game is not running
+API_OFF = 'API is off'  # the game is running, but its API does not respond
 UNKNOWN = 'unknown'  # the game is running, but its answer was unusable
 
 POLL_INTERVAL = 3
 MATCH_START_DELAY = 10  # the emote button is not clickable right away
 RETRY_INTERVAL = 5
 REQUEST_TIMEOUT = 5
+API_START_TIMEOUT = 30  # the API may need some time after the game has started
 CLICK_EFFECT_DELAY = 1  # time for the icon to change after a click
 
 # center of the opponent's emote button in a game picture of the reference size
@@ -106,34 +110,65 @@ def find_emote_button(screenshot):
     return None, None
 
 
+def raise_window(hwnd):
+    """Put the window above the others without focusing it, which Windows often denies to background apps."""
+    if win32gui.GetWindowLong(hwnd, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOPMOST:
+        return
+    flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+    win32gui.SetWindowPos(hwnd, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+    win32gui.SetWindowPos(hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+
+
+def is_game_open():
+    return bool(win32gui.FindWindow('UnityWndClass', 'Legends of Runeterra'))
+
+
 class Main:
     def __init__(self, port=21337):
-        self.url = f"http://127.0.0.1:{port}/positional-rectangles"
+        self.port = port
         self.state = None
         self.muted = False  # whether emotes are already disabled in this match
+        self.unreachable_since = None  # when the game was first seen running without its API
 
     def get_game_state(self):
+        connection = HTTPConnection('127.0.0.1', self.port, timeout=REQUEST_TIMEOUT)
         try:
-            response = requests.get(self.url, timeout=REQUEST_TIMEOUT)
-            response.raise_for_status()
-            return response.json()['GameState']
-        except requests.exceptions.Timeout:
+            connection.request('GET', '/positional-rectangles')
+            response = connection.getresponse()
+            self.unreachable_since = None
+            if response.status != 200:
+                return UNKNOWN
+            return json.loads(response.read())['GameState']
+        except TimeoutError:
             return UNKNOWN
-        except requests.exceptions.ConnectionError:
+        except ConnectionError:
+            return self.get_unreachable_state()
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            return UNKNOWN
+        finally:
+            connection.close()
+
+    def get_unreachable_state(self):
+        """Tell a closed game from a loading one and from one with its API turned off."""
+        if not is_game_open():
+            self.unreachable_since = None
             return OFF
-        except (requests.exceptions.RequestException, KeyError, TypeError):
-            return UNKNOWN
+        if self.unreachable_since is None:
+            self.unreachable_since = monotonic()
+        if monotonic() - self.unreachable_since < API_START_TIMEOUT:
+            return None
+        return API_OFF
 
     def disable_emote(self):
         """Mute the opponent unless already muted. Return True only if the icon shows it worked."""
         try:
             app = pywinauto.Application().connect(path='LoR.exe')
-            window = app.UnityWndClass.wrapper_object()
-            if win32gui.IsIconic(window.handle):
-                window.set_focus()  # a minimized window has nothing to read
+            hwnd = app.UnityWndClass.wrapper_object().handle
+            if win32gui.IsIconic(hwnd):
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)  # a minimized window has nothing to read
 
             # the button is a toggle, so clicking it blindly could turn emotes back on
-            emote_state, position = find_emote_button(take_screenshot(window.handle))
+            emote_state, position = find_emote_button(take_screenshot(hwnd))
             if emote_state == MUTED:
                 logging.info('emote already disabled')
                 return True
@@ -141,9 +176,9 @@ class Main:
                 logging.info('emote button is not visible yet')
                 return False
 
-            self.click_button(window, position)
+            self.click_button(hwnd, position)
             sleep(CLICK_EFFECT_DELAY)
-            if find_emote_button(take_screenshot(window.handle))[0] == MUTED:
+            if find_emote_button(take_screenshot(hwnd))[0] == MUTED:
                 logging.info('emote disabled')
                 return True
             logging.warning('clicked, but the emote is not disabled')
@@ -152,11 +187,17 @@ class Main:
             logging.warning(f'could not disable emote: {type(e).__name__}: {str(e).strip()}')
         return False
 
-    def click_button(self, window, position):
+    def click_button(self, hwnd, position):
         # a real click is required: the game ignores click messages posted to its window
+        target = win32gui.ClientToScreen(hwnd, position)
+        raise_window(hwnd)
+        if win32gui.GetAncestor(win32gui.WindowFromPoint(target), win32con.GA_ROOT) != hwnd:
+            raise RuntimeError('another window covers the emote button')
         old_position = pyautogui.position()
-        window.click_input(coords=win32gui.ClientToScreen(window.handle, position), absolute=True)
-        pywinauto.mouse.move(coords=old_position)
+        try:
+            pywinauto.mouse.click(coords=target)
+        finally:
+            pywinauto.mouse.move(coords=old_position)
 
     def step(self):
         """Poll the game once, act if needed and return the delay before the next poll."""
